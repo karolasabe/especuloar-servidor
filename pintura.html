@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Espéculo(ar) - pintura (prueba)</title>
+<style>
+  @font-face { font-family: 'Roboto'; font-weight: 300; src: url('Roboto-Light.woff2') format('woff2'); }
+  @font-face { font-family: 'Roboto'; font-weight: 400; src: url('Roboto-Regular.woff2') format('woff2'); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fondo, #08080A); }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #panel {
+    position: fixed; top: 16px; right: 16px; width: 280px; max-height: calc(100vh - 32px); overflow: auto;
+    padding: 14px 16px; background: rgba(20,20,22,0.88); color: #EDEBE6; border-radius: 10px;
+    font: 300 13px/1.4 Roboto, system-ui, sans-serif; display: none;
+  }
+  #panel.visible { display: block; }
+  #panel h2 { margin: 0 0 10px; font-weight: 400; font-size: 14px; }
+  #panel label { display: block; margin: 9px 0 3px; }
+  #panel input[type=range] { width: 100%; }
+  #panel .fila { display: flex; gap: 8px; margin-top: 10px; }
+  #panel button { flex: 1; font: inherit; color: inherit; background: #333; border: 1px solid #555; border-radius: 6px; padding: 6px; cursor: pointer; }
+  #panel .valor { float: right; opacity: 0.7; }
+  #ayuda { position: fixed; left: 16px; bottom: 14px; font: 300 12px Roboto, system-ui, sans-serif; color: var(--texto-suave, rgba(200,195,188,0.45)); }
+  #contador { position: fixed; right: 22px; bottom: 16px; text-align: right; font: 300 34px Roboto, system-ui, sans-serif; color: var(--texto, #E8E4DC); text-shadow: 0 0 10px rgba(0,0,0,0.5); }
+  #contador span { display: block; font-size: 10px; letter-spacing: 0.1em; }
+  #aviso { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #ccc; font: 300 16px Roboto, system-ui, sans-serif; text-align: center; padding: 2rem; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<div id="aviso"></div>
+<div id="contador">0<span>VOCES</span></div>
+<div id="ayuda">P: panel de ajustes</div>
+<div id="panel" aria-label="Ajustes de la pintura">
+  <h2>Ajustes (prueba)</h2>
+  <div id="sliders"></div>
+  <div class="fila"><button id="b-fondo" type="button">Fondo claro / oscuro</button><button id="b-paleta" type="button">Paleta</button></div>
+  <div class="fila"><button id="b-url" type="button">Copiar dirección con estos ajustes</button></div>
+</div>
+<script>
+'use strict';
+// ============================================================
+// ESPÉCULO(AR) - variante pictórica (prueba)
+//
+// Cada pintita de la galaxia (un relato x una categoría) conserva la forma
+// de mancha de display.html: una pincelada hecha de 6 a 10 círculos suaves
+// de tamaño y proporción distintos (variante radial para artefactos y
+// procedimientos). Aquí las manchas se empaquetan hasta cubrir el lienzo, se
+// traslapan un poco y se mueven despacio.
+//
+// Donde dos manchas se cruzan, el color se mezcla sobre la rueda de color de
+// pintor (rojo, amarillo y azul como primarios). El matiz de cada punto del
+// lienzo es el promedio circular de los matices de las manchas que lo
+// cubren: vecinos en la rueda dan el matiz intermedio, los complementarios
+// se apagan hacia un neutro, y el traslape oscurece un poco, como pigmento.
+//
+// Parámetros de la dirección (todos opcionales):
+//   demo=1 (datos simulados) n=330  semilla=3 (composición repetible)
+//   fondo=claro  paleta=galaxia|pictorica  ocultar=placer_deseo
+//   tamano= cobertura= traslape= mezcla= oscurecer= borde= textura= grano=
+//   agrupar= velocidad= deriva= calidad= nucleo= umbral= potencia= peso= sondeo=(segundos)
+//   composicion=paisaje|anillo saturacion= lavado= nucleomezcla= rigidez= pasadas= busca= vbusca=
+// ============================================================
+const params = new URLSearchParams(location.search);
+const num = (k, d) => { const v = parseFloat(params.get(k)); return Number.isFinite(v) ? v : d; };
+const API = (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+  ? location.origin : 'https://especuloar-servidor.onrender.com';
+
+// ---------- azar con semilla opcional ----------
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const SEMILLA = (num('semilla', 0) | 0) >>> 0;
+const rnd = SEMILLA ? mulberry(SEMILLA) : Math.random;
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(rnd() * Math.PI * 2);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const suave = t => t * t * (3 - 2 * t);
+
+// ---------- ruido de Perlin 2D (campo de flujo) ----------
+const perm = new Uint8Array(512);
+(() => { const p = [...Array(256).keys()];
+  for (let i = 255; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255]; })();
+const grad = (h, x, y) => { switch (h & 3) { case 0: return x + y; case 1: return -x + y; case 2: return x - y; default: return -x - y; } };
+const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+function ruido(x, y) {
+  const X = Math.floor(x) & 255, Y = Math.floor(y) & 255;
+  x -= Math.floor(x); y -= Math.floor(y);
+  const u = fade(x), v = fade(y), a = perm[X] + Y, b = perm[X + 1] + Y;
+  const l1 = grad(perm[a], x, y) + u * (grad(perm[b], x - 1, y) - grad(perm[a], x, y));
+  const l2 = grad(perm[a + 1], x, y - 1) + u * (grad(perm[b + 1], x - 1, y - 1) - grad(perm[a + 1], x, y - 1));
+  return l1 + v * (l2 - l1);
+}
+
+// ============================================================
+// COLOR: rueda de pintor
+// El matiz de pantalla (HSV) se traduce a un ángulo de la rueda tradicional:
+// 0 rojo, 60 naranja, 120 amarillo, 180 verde, 240 azul, 300 violeta.
+// La tabla es la misma que usa el sombreador.
+// ============================================================
+const RYB_DEG = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360];
+const HSV_DEG = [0, 15, 30, 45, 60, 90, 135, 180, 220, 258, 285, 325, 360];
+function hsvARueda(h) {
+  h = ((h % 360) + 360) % 360;
+  for (let i = 0; i < 12; i++) if (h <= HSV_DEG[i + 1]) return RYB_DEG[i] + (h - HSV_DEG[i]) / (HSV_DEG[i + 1] - HSV_DEG[i]) * 30;
+  return 360;
+}
+function hexARgb(h) { return [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]; }
+function rgbAHsl([r, g, b]) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let h = 0, s = 0;
+  if (mx !== mn) { const d = mx - mn; s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; }
+  return { h, s, l };
+}
+
+const ORDEN = ['dolor_fisico', 'miedo', 'verguenza_exposicion', 'sensaciones_frias', 'sensaciones_calidas', 'sonido',
+  'aromas', 'violencia_sexual', 'placer_deseo', 'profesional_hombre', 'profesional_mujer', 'artefactos_procedimientos', 'emergentes'];
+// Colores de la galaxia (display.html)
+const GALAXIA = {
+  dolor_fisico: '#FF2424', miedo: '#A01F35', verguenza_exposicion: '#C4943D', sensaciones_frias: '#2EC4D8',
+  sensaciones_calidas: '#E8935A', sonido: '#6BBF8A', aromas: '#E8E0D4', violencia_sexual: '#B814E8',
+  placer_deseo: '#FF2D8A', profesional_hombre: '#4A7BAF', profesional_mujer: '#F5DD2C',
+  artefactos_procedimientos: '#7C8A99', emergentes: '#9A8CFF'
+};
+// Paleta pictórica: mismos matices que la galaxia, con saturación y luz de pigmento.
+// h: matiz de pantalla en grados, s: saturación, l: luz. neutro: aromas se comporta como
+// blanco (aclara lo que cubre) y artefactos como gris (apaga lo que cubre).
+const PICTORICA = {
+  dolor_fisico:              { h:   2, s: 0.80, l: 0.47 },
+  miedo:                     { h: 345, s: 0.66, l: 0.29 },
+  verguenza_exposicion:      { h:  38, s: 0.58, l: 0.48 },
+  sensaciones_frias:         { h: 190, s: 0.62, l: 0.50 },
+  sensaciones_calidas:       { h:  24, s: 0.82, l: 0.58 },
+  sonido:                    { h: 145, s: 0.40, l: 0.48 },
+  aromas:                    { h:  38, s: 0.32, l: 0.88, neutro: true },
+  violencia_sexual:          { h: 285, s: 0.62, l: 0.36 },
+  placer_deseo:              { h: 333, s: 0.72, l: 0.52 },
+  profesional_hombre:        { h: 215, s: 0.52, l: 0.40 },
+  profesional_mujer:         { h:  52, s: 0.88, l: 0.55 },
+  artefactos_procedimientos: { h: 210, s: 0.10, l: 0.50, neutro: true },
+  emergentes:                { h: 248, s: 0.60, l: 0.66 }
+};
+let PAL = {};
+function armarPaleta(nombre) {
+  PAL = {};
+  for (const c of ORDEN) {
+    const base = nombre === 'galaxia' ? rgbAHsl(hexARgb(GALAXIA[c])) : PICTORICA[c];
+    const neutro = nombre === 'galaxia' ? (c === 'aromas' || c === 'artefactos_procedimientos') : !!PICTORICA[c].neutro;
+    const thDeg = hsvARueda(base.h);
+    PAL[c] = { thDeg, th: thDeg * Math.PI / 180, sat: base.s, l: base.l, hw: neutro ? 0.08 : 1, neutro };
+  }
+}
+
+// ---------- ajustes ----------
+const ajustes = {
+  tamano: num('tamano', 1.0),
+  cobertura: num('cobertura', 1.45),
+  traslape: num('traslape', 1.0),
+  mezcla: num('mezcla', 1.0),
+  oscurecer: num('oscurecer', 0.10),
+  borde: num('borde', 0.35),
+  textura: num('textura', 0.5),
+  grano: num('grano', 0.5),
+  agrupar: num('agrupar', 1.0),
+  velocidad: num('velocidad', 1.0),
+  deriva: num('deriva', 0.5),
+  calidad: num('calidad', 0.5),
+  saturacion: num('saturacion', 0.8),
+  lavado: num('lavado', 1.0),
+  nucleo: num('nucleo', 9),
+  nucleoMezcla: num('nucleomezcla', 4.0),
+  umbral: num('umbral', 0.30),
+  potencia: num('potencia', 1.2),
+  composicion: params.get('composicion') === 'anillo' ? 'anillo' : 'paisaje',
+  oscuro: params.get('fondo') !== 'claro',
+  paleta: params.get('paleta') === 'galaxia' ? 'galaxia' : 'pictorica'
+};
+armarPaleta(ajustes.paleta);
+const OCULTAS = new Set((params.get('ocultar') || '').split(',').map(s => s.trim()).filter(Boolean));
+
+// ============================================================
+// WEBGL2
+// ============================================================
+const canvas = document.getElementById('lienzo');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: false });
+function aviso(txt) { const a = document.getElementById('aviso'); a.textContent = txt; a.style.display = 'flex'; }
+if (!gl) { aviso('Este navegador no admite WebGL2, que esta variante necesita.'); throw new Error('sin webgl2'); }
+const extFloat = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
+if (!extFloat) { aviso('Este equipo no puede dibujar en texturas de coma flotante.'); throw new Error('sin color_buffer_float'); }
+
+let W = 0, H = 0, DPR = 1, FW = 0, FH = 0, texA0 = null, texA1 = null, fbo = null;
+function crearTextura(w, h) {
+  const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tx;
+}
+function redimensionar() {
+  const W0 = W, H0 = H;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  FW = Math.max(64, Math.round(W * ajustes.calidad)); FH = Math.max(64, Math.round(H * ajustes.calidad));
+  if (texA0) { gl.deleteTexture(texA0); gl.deleteTexture(texA1); gl.deleteFramebuffer(fbo); }
+  texA0 = crearTextura(FW, FH); texA1 = crearTextura(FW, FH);
+  fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texA0, 0);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, texA1, 0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { aviso('Este equipo no admite el formato de textura que necesita la mezcla.'); throw new Error('fbo incompleto'); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (W0 && H0 && typeof manchas !== 'undefined') for (const m of manchas) { m.x *= W / W0; m.y *= H / H0; }
+  if (typeof calcularAnclas === 'function') calcularAnclas();
+  if (typeof reajustarEscala === 'function') reajustarEscala(true);
+}
+
+// ---------- sombreadores ----------
+const VS_CAMPO = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aCtr;
+layout(location=1) in vec4 aGeo;   // radio, proporción, giro, peso
+layout(location=2) in vec4 aHue;   // cos, sen, peso de matiz, saturación
+layout(location=3) in float aLuz;
+uniform vec2 uRes;
+out vec2 vQ; out float vW; out vec4 vHue; out float vLuz;
+void main() {
+  vec2 q = vec2((gl_VertexID & 1) == 0 ? -1.0 : 1.0, (gl_VertexID & 2) == 0 ? -1.0 : 1.0);
+  float c = cos(aGeo.z), s = sin(aGeo.z);
+  vec2 l = vec2(q.x * aGeo.y, q.y) * aGeo.x;
+  vec2 pos = aCtr + vec2(c * l.x - s * l.y, s * l.x + c * l.y);
+  vec2 ndc = pos / uRes * 2.0 - 1.0; ndc.y = -ndc.y;
+  gl_Position = vec4(ndc, 0.0, 1.0);
+  vQ = q; vW = aGeo.w; vHue = aHue; vLuz = aLuz;
+}`;
+const FS_CAMPO = `#version 300 es
+precision highp float;
+in vec2 vQ; in float vW; in vec4 vHue; in float vLuz;
+uniform float uPw; uniform float uK; uniform float uKm;
+layout(location=0) out vec4 o0;
+layout(location=1) out vec4 o1;
+void main() {
+  float r2 = dot(vQ, vQ);
+  if (r2 >= 1.0) discard;
+  // mismo degradado que la mancha de display.html (gaussiana de sigma 0.29)
+  float g = max(0.0, 0.98 * exp(-r2 * uK) - 0.98 * exp(-uK));
+  float w = g * vW;
+  // el matiz se mezcla con un degradado más ancho que el de la forma: el color pasa de una mancha a otra
+  float gm = max(0.0, 0.98 * exp(-r2 * uKm) - 0.98 * exp(-uKm));
+  float wh = pow(max(gm, 1e-5), uPw) * vW;
+  o0 = vec4(wh * vHue.z * vHue.x, wh * vHue.z * vHue.y, wh * vHue.z, wh);
+  o1 = vec4(wh * vHue.w, wh * vLuz, w, 0.0);
+}`;
+const VS_RES = `#version 300 es
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const FS_RES = `#version 300 es
+precision highp float;
+uniform sampler2D uA0; uniform sampler2D uA1;
+uniform vec2 uRes; uniform float uDpr; uniform vec2 uTexel; uniform float uT;
+uniform float uMezcla, uOscurecer, uBorde, uTextura, uGrano, uOscuro, uUmbral, uSat, uLavado;
+out vec4 outColor;
+
+float hash21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+const float HSVH[13] = float[13](0., 15., 30., 45., 60., 90., 135., 180., 220., 258., 285., 325., 360.);
+float rybAHue(float deg) {
+  float x = clamp(deg, 0.0, 359.999) / 30.0; int i = int(floor(x)); float f = x - float(i);
+  return mix(HSVH[i], HSVH[i + 1], f);
+}
+vec3 hsl2rgb(float h, float s, float l) {
+  vec3 k = mod(vec3(0.0, 8.0, 4.0) + h * 12.0, 12.0);
+  float a = s * min(l, 1.0 - l);
+  return l - a * clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec2 px = gl_FragCoord.xy / uDpr;
+  vec4 a0 = texture(uA0, uv);
+  vec4 a1 = texture(uA1, uv);
+  float M = a1.z;
+
+  // fondo
+  vec2 q = uv - 0.5;
+  float vig = 1.0 - dot(q, q) * 0.8;
+  vec3 bg = uOscuro > 0.5 ? vec3(0.036, 0.031, 0.043) * vig : vec3(0.945, 0.930, 0.902) * (0.95 + 0.05 * vig);
+
+  float T = uUmbral;
+  float e = mix(0.04, 0.30, uBorde);
+  float cov = smoothstep(T - e, T + e, M);
+  float grano = (hash21(floor(px) + vec2(17.0, 3.0)) - 0.5);
+
+  vec3 col = bg;
+
+  // lavado: el promedio de color de la vecindad tiñe los huecos pequeños, como un fondo de pintor
+  vec4 w0 = textureLod(uA0, uv, 4.0);
+  vec4 w1 = textureLod(uA1, uv, 4.0);
+  if (w1.z > 0.005 && uLavado > 0.0) {
+    vec2 whv = w0.xy / max(w0.z, 1e-5);
+    float wth = atan(whv.y, whv.x); if (wth < 0.0) wth += 6.2831853;
+    float wsat = clamp(w1.x / max(w0.w, 1e-5) * (0.10 + 0.90 * smoothstep(0.0, 0.45, length(whv))) * uSat, 0.0, 1.0);
+    float wluz = w1.y / max(w0.w, 1e-5);
+    vec3 cw = hsl2rgb(rybAHue(degrees(wth)) / 360.0, wsat, uOscuro > 0.5 ? clamp(wluz * 0.5, 0.0, 1.0) : clamp(0.62 + wluz * 0.3, 0.0, 1.0));
+    col = mix(bg, cw, smoothstep(0.0, 0.30, w1.z) * 0.8 * uLavado);
+  }
+  vec3 fondoLavado = col;
+  if (M > 0.01) {
+    float nh = max(a0.w, 1e-5);
+    float hz = max(a0.z, 1e-5);
+    vec2 hv = a0.xy / hz;
+    float conc = clamp(length(hv), 0.0, 1.0);
+    float th = atan(hv.y, hv.x); if (th < 0.0) th += 6.2831853;
+    float deg = degrees(th);
+    float sat = a1.x / nh;
+    float luz = a1.y / nh;
+
+    // mezcla sobre la rueda: complementarios se apagan, el traslape oscurece
+    float keep = mix(1.0, smoothstep(0.0, 0.45, conc), uMezcla);
+    sat = clamp(sat * (0.10 + 0.90 * keep) * uSat, 0.0, 1.0);
+    float ovl = 1.0 - smoothstep(0.35, 1.0, conc);
+    luz *= 1.0 - uOscurecer * ovl * uMezcla;
+    float hue = rybAHue(deg) / 360.0;
+
+    // subpintura: la cola de las manchas tiñe los huecos, más oscura que el color pleno
+    float bajo = smoothstep(0.0, T, M);
+    vec3 colBajo = hsl2rgb(hue, sat * 0.9, uOscuro > 0.5 ? clamp(luz * 0.55, 0.0, 1.0) : clamp(0.55 + luz * 0.40, 0.0, 1.0));
+    col = mix(fondoLavado, colBajo, bajo * bajo * 0.85);
+
+    if (cov > 0.002) {
+      // pincelada: estrías que siguen el borde de la mancha (en el centro, un flujo lento)
+      vec2 o = uTexel * 2.0;
+      vec2 g = vec2(texture(uA1, uv + vec2(o.x, 0.0)).z - texture(uA1, uv - vec2(o.x, 0.0)).z,
+                    texture(uA1, uv + vec2(0.0, o.y)).z - texture(uA1, uv - vec2(0.0, o.y)).z);
+      float gmag = length(g);
+      vec2 tang = gmag > 1e-5 ? vec2(-g.y, g.x) / gmag : vec2(1.0, 0.0);
+      float fa = vnoise(px * 0.0016 + 4.0) * 6.2831853 + uT * 0.02;
+      vec2 flow = vec2(cos(fa), sin(fa));
+      vec2 d = normalize(mix(flow, tang, smoothstep(0.03, 0.20, gmag)));
+      float acc = 0.0;
+      for (int i = -6; i <= 6; i++) acc += hash21(floor(px + d * float(i) * 1.5));
+      acc = (acc / 13.0 - 0.5) * 4.0;
+      luz += acc * 0.075 * uTextura;
+
+      // borde húmedo y grosor del pigmento
+      float rim = exp(-pow((M - T) / (e * 1.5 + 0.03), 2.0));
+      luz -= 0.045 * rim;
+      luz += 0.035 * (smoothstep(T, 1.6, M) - 0.5);
+
+      vec3 colPleno = hsl2rgb(hue, sat, clamp(luz, 0.0, 1.0));
+      col = mix(col, colPleno, cov);
+    }
+  }
+  col += grano * 0.075 * uGrano * (uOscuro > 0.5 ? 0.6 : 1.0);
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+function compilar(tipo, src) { const s = gl.createShader(tipo); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const m = gl.getShaderInfoLog(s); aviso('Error de sombreador: ' + m); throw new Error(m); } return s; }
+function programa(vs, fs) { const p = gl.createProgram(); gl.attachShader(p, compilar(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compilar(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const m = gl.getProgramInfoLog(p); aviso('Error de enlace: ' + m); throw new Error(m); } return p; }
+const progCampo = programa(VS_CAMPO, FS_CAMPO), progRes = programa(VS_RES, FS_RES);
+const uC = n => gl.getUniformLocation(progCampo, n), uR = n => gl.getUniformLocation(progRes, n);
+
+// buffer de instancias: x, y, radio, proporción, giro, peso, cos, sen, pesoMatiz, saturación, luz
+const STRIDE = 11;
+const vao = gl.createVertexArray(), bufInst = gl.createBuffer();
+gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, bufInst);
+[[0, 2, 0], [1, 4, 2], [2, 4, 6], [3, 1, 10]].forEach(([loc, size, off]) => {
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE * 4, off * 4); gl.vertexAttribDivisor(loc, 1);
+});
+gl.bindVertexArray(null);
+const vaoVacio = gl.createVertexArray();
+
+// ============================================================
+// MANCHAS (misma construcción que la clase Pintita de display.html)
+// ============================================================
+const manchas = [];
+const anclas = {};
+let srBase = 20, srAct = 20, t = 0;
+const KC = 1.2;            // radio de contacto de una mancha, en radios de pincelada
+const BLOB_ALPHA = 0.42 * num('peso', 2.0);
+const RIGIDEZ = num('rigidez', 0.8);
+const PASADAS = Math.max(1, Math.round(num('pasadas', 4)));
+
+function crearParticulas(cat) {
+  const ps = [];
+  if (cat === 'artefactos_procedimientos') {
+    // variante radial: núcleo central y satélites en anillo
+    ps.push({ along: 0, perp: 0, size: 0.52 + rnd() * 0.18, aspect: 0.94 + rnd() * 0.12, rot: rnd() * Math.PI * 2, alpha: 0.92 + rnd() * 0.28, ph: rnd() * 6.28 });
+    const nSat = 6 + Math.floor(rnd() * 3), fase = rnd() * Math.PI * 2;
+    for (let i = 0; i < nSat; i++) {
+      const ang = fase + (i / nSat) * Math.PI * 2 + (rnd() - 0.5) * 0.45, r = 0.62 + rnd() * 0.30;
+      ps.push({ along: Math.cos(ang) * r, perp: Math.sin(ang) * r, size: 0.34 + rnd() * 0.26, aspect: 0.90 + rnd() * 0.20, rot: rnd() * Math.PI * 2, alpha: 0.72 + rnd() * 0.40, ph: rnd() * 6.28 });
+    }
+  } else {
+    // pincelada alargada, compartida por las categorías afectivas
+    const elong = 0.9 + rnd() * 1.9, nP = 6 + Math.floor(rnd() * 5);
+    for (let i = 0; i < nP; i++) {
+      const tt = nP > 1 ? (i / (nP - 1) - 0.5) * 1.6 : 0, radial = Math.pow(rnd(), 0.72) * 0.85, a = rnd() * Math.PI * 2;
+      ps.push({ along: tt * elong + Math.cos(a) * radial * 0.72, perp: (rnd() - 0.5) * 0.60 + Math.sin(a) * radial,
+        size: 0.40 + rnd() * 0.62, aspect: 0.68 + rnd() * 1.34, rot: rnd() * Math.PI * 2, alpha: 0.78 + rnd() * 0.42, ph: rnd() * 6.28 });
+    }
+  }
+  return ps;
+}
+
+// Anclas por categoría: la rueda de color puesta sobre el lienzo (rojo arriba, en el
+// sentido del reloj); aromas y artefactos, que no llevan matiz, quedan en el centro.
+function calcularAnclas() {
+  for (const c of ORDEN) {
+    const P = PAL[c];
+    if (P.neutro) continue;
+    const a = P.th - Math.PI / 2;
+    anclas[c] = [W / 2 + Math.cos(a) * 0.58 * W / 2, H / 2 + Math.sin(a) * 0.52 * H / 2];
+  }
+  anclas.aromas = [W / 2 - 0.09 * W / 2, H / 2 + 0.03 * H / 2];
+  anclas.artefactos_procedimientos = [W / 2 + 0.09 * W / 2, H / 2 - 0.03 * H / 2];
+}
+
+function crearMancha(p, entrando) {
+  const cat = p.categoria, inten = clamp(p.intensidad || 0.5, 0.1, 1);
+  const an = anclas[cat] || [W / 2, H / 2];
+  const k = ajustes.agrupar, s = Math.min(W, H);
+  let x = (W * (0.08 + 0.84 * rnd())) * (1 - k) + (an[0] + gauss() * 0.13 * s) * k;
+  let y = (H * (0.08 + 0.84 * rnd())) * (1 - k) + (an[1] + gauss() * 0.13 * s) * k;
+  if (entrando) {
+    const a = Math.atan2(y - H / 2, x - W / 2), R = Math.hypot(W, H) * 0.55;
+    x = W / 2 + Math.cos(a) * R; y = H / 2 + Math.sin(a) * R;
+  }
+  const m = {
+    id: p.id, rid: p.respuesta_id, cat, intensidad: inten,
+    x, y, vx: 0, vy: 0, edad: entrando ? 0 : 99, vida: entrando ? 0 : 1,
+    tf: (0.55 + Math.pow(rnd(), 0.7) * 1.45) * (0.75 + 0.5 * inten),
+    opac: 0.78 + rnd() * 0.5,
+    angulo: rnd() * Math.PI * 2, velAng: (rnd() - 0.5) * 0.10,
+    fase: rnd() * 6.28, velFase: 0.35 + rnd() * 0.6, fase2: rnd() * 6.28, fase3: rnd() * 6.28,
+    dh: (rnd() - 0.5) * 0.14, ds: (rnd() - 0.5) * 0.12, dl: (rnd() - 0.5) * 0.12,
+    u: 0.5, uLibre: rnd(), sr: 1, rc: 1, particulas: crearParticulas(cat)
+  };
+  manchas.push(m);
+  return m;
+}
+
+function reajustarEscala(inmediato) {
+  let s = 0; for (const m of manchas) s += m.tf * m.tf;
+  srBase = Math.sqrt((W * H * ajustes.cobertura) / (Math.PI * KC * KC * Math.max(8, s))) * ajustes.tamano;
+  if (inmediato) srAct = srBase;
+}
+
+// ---------- física: flujo, anclas y empaquetado ----------
+let head = null, nxt = null;
+function contactos() {
+  const n = manchas.length; if (!n) return;
+  let mx = 1; for (const m of manchas) if (m.rc > mx) mx = m.rc;
+  const cs = mx * 2 * Math.max(ajustes.traslape, 0.6) + 1;
+  const gx = Math.ceil((W + 4 * cs) / cs) + 1, gy = Math.ceil((H + 4 * cs) / cs) + 1;
+  if (!head || head.length < gx * gy) head = new Int32Array(gx * gy);
+  head.fill(-1, 0, gx * gy);
+  if (!nxt || nxt.length < n) nxt = new Int32Array(n + 64);
+  for (let i = 0; i < n; i++) {
+    const m = manchas[i];
+    const cx = clamp(Math.floor((m.x + 2 * cs) / cs), 0, gx - 1), cy = clamp(Math.floor((m.y + 2 * cs) / cs), 0, gy - 1);
+    m._c = cy * gx + cx; nxt[i] = head[m._c]; head[m._c] = i;
+  }
+  for (let i = 0; i < n; i++) {
+    const a = manchas[i], cx = a._c % gx, cy = (a._c / gx) | 0;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      const xx = cx + ox, yy = cy + oy; if (xx < 0 || yy < 0 || xx >= gx || yy >= gy) continue;
+      for (let j = head[yy * gx + xx]; j !== -1; j = nxt[j]) {
+        if (j <= i) continue;
+        const b = manchas[j], dx = b.x - a.x, dy = b.y - a.y, D = (a.rc + b.rc) * ajustes.traslape, d2 = dx * dx + dy * dy;
+        if (d2 >= D * D) continue;
+        const d = Math.sqrt(d2) || 0.001, mov = (D - d) * RIGIDEZ, nx = dx / d, ny = dy / d;
+        const wa = b.rc / (a.rc + b.rc), wb = 1 - wa;
+        a.x -= nx * mov * wa; a.y -= ny * mov * wa; b.x += nx * mov * wb; b.y += ny * mov * wb;
+      }
+    }
+  }
+}
+function limites() {
+  for (const m of manchas) {
+    const mg = 0.15 * m.rc;
+    if (m.x < -mg) m.x += (-mg - m.x) * 0.3; else if (m.x > W + mg) m.x += (W + mg - m.x) * 0.3;
+    if (m.y < -mg) m.y += (-mg - m.y) * 0.3; else if (m.y > H + mg) m.y += (H + mg - m.y) * 0.3;
+  }
+}
+
+// ---------- composición: paisaje de matiz ----------
+// Un campo de ruido lento, repartido de modo uniforme sobre el lienzo, hace de mapa de
+// matices: cada mancha busca el lugar donde el campo vale lo que le toca por su matiz,
+// con las categorías ordenadas por su ángulo en la rueda. Los matices vecinos quedan
+// juntos y el campo deriva, de modo que las zonas de color viajan por el lienzo.
+let muestrasU = [], tCDF = -99;
+function nCrudo(x, y, tt) {
+  const f1 = 1 / (0.62 * Math.max(W, H)), f2 = f1 * 2.3;
+  return 0.7 * ruido(x * f1 + 3.1 + tt * 0.010, y * f1 + 7.7 - tt * 0.007) + 0.3 * ruido(x * f2 + 19.4 - tt * 0.016, y * f2 + 1.3 + tt * 0.012);
+}
+function actualizarCDF() {
+  const gx = 30, gy = 17, v = new Float32Array(gx * gy);
+  for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) v[j * gx + i] = nCrudo((i + 0.5) / gx * W, (j + 0.5) / gy * H, t);
+  muestrasU = Array.from(v).sort((a, b) => a - b); tCDF = t;
+}
+function uDe(x, y) {
+  const n = nCrudo(x, y, t); let lo = 0, hi = muestrasU.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (muestrasU[mid] < n) lo = mid + 1; else hi = mid; }
+  return lo / muestrasU.length;
+}
+function calcularRangos() {
+  const cr = manchas.filter(m => !PAL[m.cat].neutro);
+  // el corte de la rueda va en el mayor hueco entre los matices presentes
+  const ang = [...new Set(cr.map(m => Math.round(PAL[m.cat].thDeg)))].sort((a, b) => a - b);
+  let corte = 150;
+  if (ang.length > 1) { let mejor = -1; for (let i = 0; i < ang.length; i++) { const a = ang[i], b = i + 1 < ang.length ? ang[i + 1] : ang[0] + 360, g = b - a;
+    if (g > mejor) { mejor = g; corte = (a + g / 2) % 360; } } }
+  const clave = m => (((PAL[m.cat].thDeg - corte) % 360 + 360) % 360) + m.dh * 57.3;
+  cr.sort((a, b) => clave(a) - clave(b));
+  let tot = 0; for (const m of cr) tot += m.tf * m.tf;
+  let acum = 0;
+  for (const m of cr) { const a = m.tf * m.tf; m.u = (acum + a / 2) / Math.max(tot, 1e-6); acum += a; }
+  for (const m of manchas) if (PAL[m.cat].neutro) m.u = m.uLibre;
+}
+function buscarCampo(m, tasa, vmax) {
+  const h = 40, x = m.x, y = m.y, u0 = uDe(x, y);
+  const ux = (uDe(x + h, y) - uDe(x - h, y)) / (2 * h), uy = (uDe(x, y + h) - uDe(x, y - h)) / (2 * h), g2 = ux * ux + uy * uy;
+  if (g2 < 1e-9) return [0, 0];
+  let dx = -(u0 - m.u) * ux / g2, dy = -(u0 - m.u) * uy / g2;
+  const d = Math.hypot(dx, dy), lim = vmax / tasa;
+  if (d > lim) { dx *= lim / d; dy *= lim / d; }
+  return [dx * tasa, dy * tasa];
+}
+let calentando = false;
+const BUSCA = num('busca', 0.25), VBUSCA = num('vbusca', 14);
+function flujo(x, y, tt) {
+  const f = 1 / 420, h = 20, hf = h * f, psi = (xx, yy) => ruido(xx * f + 11, yy * f + 5 + tt * 0.03);
+  return [(psi(x, y + h) - psi(x, y - h)) / (2 * hf), -(psi(x + h, y) - psi(x - h, y)) / (2 * hf)];
+}
+let cursor = { x: -9999, y: -9999, v: 0, px: 0, py: 0 };
+window.addEventListener('pointermove', e => {
+  const dx = e.clientX - cursor.px, dy = e.clientY - cursor.py;
+  cursor.v = Math.min(60, cursor.v * 0.6 + Math.hypot(dx, dy));
+  cursor.x = e.clientX; cursor.y = e.clientY; cursor.px = e.clientX; cursor.py = e.clientY;
+});
+function actualizar(dt) {
+  const dts = dt * ajustes.velocidad;
+  t += dts;
+  if (t - tCDF > 1.5 || !muestrasU.length) actualizarCDF();
+  srAct += (srBase - srAct) * Math.min(1, dt * 1.2);
+  cursor.v *= Math.pow(0.9, dt * 60);
+  for (const m of manchas) {
+    m.edad += dt;
+    if (m.vida < 1) m.vida = Math.min(1, m.vida + dt / 5);
+    m.fase += m.velFase * dts;
+    m.angulo += m.velAng * dts;
+    m.sr = srAct * m.tf * (1 + 0.035 * Math.sin(m.fase)) * (0.35 + 0.65 * suave(m.vida));
+    m.rc = KC * m.sr;
+    const f = flujo(m.x, m.y, t), vel = ajustes.velocidad;
+    let sx, sy;
+    if (ajustes.composicion === 'paisaje') {
+      const tasa = ajustes.agrupar * (calentando ? 3.0 : (m.edad < 14 ? 0.9 : BUSCA)), b = buscarCampo(m, Math.max(tasa, 1e-4), calentando ? 220 : (m.edad < 14 ? 45 : VBUSCA));
+      sx = b[0] * vel; sy = b[1] * vel;
+    } else {
+      const an = anclas[m.cat] || [W / 2, H / 2], fuerza = ajustes.agrupar * (m.edad < 14 ? 0.18 : 0.045);
+      sx = (an[0] - m.x) * fuerza * vel; sy = (an[1] - m.y) * fuerza * vel;
+    }
+    let vx = f[0] * 7 * vel + sx + m.vx, vy = f[1] * 7 * vel + sy + m.vy;
+    if (cursor.v > 2) {
+      const dx = m.x - cursor.x, dy = m.y - cursor.y, d2 = dx * dx + dy * dy, rr = 190 * 190;
+      if (d2 < rr) { const k = (1 - d2 / rr) * cursor.v * 3.0, d = Math.sqrt(d2) + 1; m.vx += dx / d * k; m.vy += dy / d * k; }
+    }
+    m.x += vx * dt; m.y += vy * dt;
+    m.vx *= Math.pow(0.12, dt); m.vy *= Math.pow(0.12, dt);
+  }
+  for (let i = 0; i < PASADAS; i++) contactos();
+  limites();
+}
+
+// ---------- instancias para la GPU ----------
+let inst = new Float32Array(0), nSprites = 0;
+function construirInstancias() {
+  let total = 0; for (const m of manchas) total += m.particulas.length;
+  if (inst.length < total * STRIDE) inst = new Float32Array(Math.ceil(total * 1.3) * STRIDE);
+  let k = 0;
+  const dv = ajustes.deriva;
+  for (const m of manchas) {
+    const P = PAL[m.cat], e = suave(m.vida);
+    const th = P.th + m.dh + dv * 0.10 * Math.sin(t * 0.05 + m.fase2);
+    const c = Math.cos(th), s = Math.sin(th);
+    const sat = clamp(P.sat + m.ds + dv * 0.05 * Math.sin(t * 0.04 + m.fase3), 0, 1);
+    const fresca = m.edad < 9 ? 0.10 * (1 - m.edad / 9) : 0;
+    const luz = clamp(P.l + m.dl + dv * 0.04 * Math.sin(t * 0.045 + m.fase) + fresca, 0, 1);
+    const ca = Math.cos(m.angulo), sa = Math.sin(m.angulo);
+    for (const q of m.particulas) {
+      const al = q.along + 0.10 * Math.sin(t * 0.21 + q.ph), pe = q.perp + 0.10 * Math.cos(t * 0.17 + q.ph * 1.3);
+      const psize = Math.max(0.5, q.size * m.sr * 0.85 * (1 + 0.08 * Math.sin(t * 0.25 + q.ph * 2.1)));
+      inst[k++] = m.x + (al * ca - pe * sa) * m.sr; inst[k++] = m.y + (al * sa + pe * ca) * m.sr;
+      inst[k++] = psize * 2.1; inst[k++] = q.aspect; inst[k++] = m.angulo + q.rot; inst[k++] = BLOB_ALPHA * q.alpha * m.opac * e;
+      inst[k++] = c; inst[k++] = s; inst[k++] = P.hw; inst[k++] = sat; inst[k++] = luz;
+    }
+  }
+  nSprites = total;
+}
+
+// ---------- dibujo ----------
+function dibujar() {
+  construirInstancias();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.viewport(0, 0, FW, FH);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  if (nSprites) {
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(progCampo);
+    gl.uniform2f(uC('uRes'), W, H);
+    gl.uniform1f(uC('uPw'), ajustes.potencia); gl.uniform1f(uC('uK'), ajustes.nucleo); gl.uniform1f(uC('uKm'), ajustes.nucleoMezcla);
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, bufInst);
+    gl.bufferData(gl.ARRAY_BUFFER, inst.subarray(0, nSprites * STRIDE), gl.DYNAMIC_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nSprites);
+    gl.bindVertexArray(null);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindTexture(gl.TEXTURE_2D, texA0); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.bindTexture(gl.TEXTURE_2D, texA1); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.disable(gl.BLEND);
+  gl.useProgram(progRes);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texA0); gl.uniform1i(uR('uA0'), 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texA1); gl.uniform1i(uR('uA1'), 1);
+  gl.uniform2f(uR('uRes'), canvas.width, canvas.height); gl.uniform1f(uR('uDpr'), canvas.width / W);
+  gl.uniform2f(uR('uTexel'), 1 / FW, 1 / FH); gl.uniform1f(uR('uT'), t);
+  gl.uniform1f(uR('uMezcla'), ajustes.mezcla); gl.uniform1f(uR('uOscurecer'), ajustes.oscurecer);
+  gl.uniform1f(uR('uBorde'), ajustes.borde); gl.uniform1f(uR('uTextura'), ajustes.textura);
+  gl.uniform1f(uR('uUmbral'), ajustes.umbral); gl.uniform1f(uR('uSat'), ajustes.saturacion); gl.uniform1f(uR('uLavado'), ajustes.lavado); gl.uniform1f(uR('uGrano'), ajustes.grano); gl.uniform1f(uR('uOscuro'), ajustes.oscuro ? 1 : 0);
+  gl.bindVertexArray(vaoVacio); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+}
+let ultimo = performance.now();
+function cuadro(ahora) {
+  const dt = Math.min(0.05, (ahora - ultimo) / 1000); ultimo = ahora;
+  actualizar(dt); dibujar();
+  requestAnimationFrame(cuadro);
+}
+// Asienta la composición antes de mostrarla: el empaquetado corre sin tiempo.
+function asentar(pasos) { calentando = true; for (let i = 0; i < pasos; i++) actualizar(1 / 30); calentando = false; }
+
+// ============================================================
+// DATOS
+// ============================================================
+const vistos = new Set();
+function actualizarContador() {
+  document.getElementById('contador').firstChild.nodeValue = String(new Set(manchas.map(m => m.rid)).size);
+}
+function incorporar(lista, entrando) {
+  let nuevas = 0;
+  for (const p of lista) {
+    if (vistos.has(p.id) || OCULTAS.has(p.categoria) || !GALAXIA[p.categoria]) continue;
+    vistos.add(p.id); crearMancha(p, entrando); nuevas++;
+  }
+  if (nuevas) { reajustarEscala(!entrando); calcularRangos(); actualizarContador(); if (!entrando) asentar(260); }
+}
+const PESOS_DEMO = { dolor_fisico: 14, miedo: 12, verguenza_exposicion: 10, sensaciones_frias: 8, sensaciones_calidas: 6, sonido: 6,
+  aromas: 4, violencia_sexual: 6, placer_deseo: 3, profesional_hombre: 8, profesional_mujer: 9, artefactos_procedimientos: 10, emergentes: 5 };
+function datosDemo(n) {
+  const cats = ORDEN.filter(c => !OCULTAS.has(c)), tot = cats.reduce((s, c) => s + PESOS_DEMO[c], 0);
+  const elegir = () => { let r = rnd() * tot; for (const c of cats) { r -= PESOS_DEMO[c]; if (r <= 0) return c; } return cats[0]; };
+  return Array.from({ length: n }, (_, i) => ({ id: i + 1, respuesta_id: (i / 3 | 0) + 1, categoria: elegir(), intensidad: 0.2 + rnd() * 0.8 }));
+}
+async function cargar(entrando) {
+  if (params.get('demo') === '1') { if (!entrando) incorporar(datosDemo(num('n', 330)), false); return; }
+  try {
+    const r = await fetch(`${API}/pintitas_recientes?n=4000`, { cache: 'no-store' });
+    incorporar((await r.json()).reverse(), entrando);
+  } catch (e) { console.warn('sin conexión', e); }
+}
+
+// ============================================================
+// PANEL
+// ============================================================
+const CONTROLES = [
+  ['tamano', 'Tamaño de las manchas', 0.5, 1.6, 0.05, reajustarEscala],
+  ['traslape', 'Traslape (menos = se cruzan más)', 0.5, 1.3, 0.05],
+  ['mezcla', 'Mezcla de color en el traslape', 0, 1, 0.05],
+  ['oscurecer', 'Oscurecer donde se cruzan', 0, 0.6, 0.02],
+  ['borde', 'Suavidad del borde', 0, 1, 0.05],
+  ['textura', 'Pincelada (estrías)', 0, 1, 0.05],
+  ['grano', 'Grano', 0, 1, 0.05],
+  ['saturacion', 'Saturación', 0.3, 1.3, 0.05],
+  ['agrupar', 'Agrupar por categoría', 0, 1, 0.05],
+  ['velocidad', 'Velocidad', 0, 3, 0.1],
+  ['deriva', 'Cambio de tono en el tiempo', 0, 1, 0.05]
+];
+const cont = document.getElementById('sliders');
+for (const [k, texto, mn, mx, st, alCambiar] of CONTROLES) {
+  const lab = document.createElement('label');
+  lab.innerHTML = `${texto} <span class="valor" id="v-${k}"></span><input id="${k}" type="range" min="${mn}" max="${mx}" step="${st}">`;
+  cont.appendChild(lab);
+  const el = lab.querySelector('input'), v = lab.querySelector('.valor');
+  el.value = ajustes[k]; v.textContent = ajustes[k];
+  el.addEventListener('input', () => { ajustes[k] = parseFloat(el.value); v.textContent = el.value; if (alCambiar) alCambiar(); });
+}
+function aplicarFondo() {
+  const o = ajustes.oscuro;
+  document.documentElement.style.setProperty('--fondo', o ? '#08080A' : '#F2EEE6');
+  document.documentElement.style.setProperty('--texto', o ? '#E8E4DC' : '#2A2724');
+  document.documentElement.style.setProperty('--texto-suave', o ? 'rgba(200,195,188,0.45)' : 'rgba(80,75,70,0.55)');
+}
+document.getElementById('b-fondo').addEventListener('click', () => { ajustes.oscuro = !ajustes.oscuro; aplicarFondo(); });
+document.getElementById('b-paleta').addEventListener('click', () => {
+  ajustes.paleta = ajustes.paleta === 'galaxia' ? 'pictorica' : 'galaxia'; armarPaleta(ajustes.paleta); calcularAnclas(); calcularRangos();
+  document.getElementById('b-paleta').textContent = 'Paleta: ' + ajustes.paleta;
+});
+document.getElementById('b-paleta').textContent = 'Paleta: ' + ajustes.paleta;
+document.getElementById('b-url').addEventListener('click', () => {
+  const q = new URLSearchParams(params); for (const [k] of CONTROLES) q.set(k, ajustes[k]);
+  q.set('fondo', ajustes.oscuro ? 'oscuro' : 'claro'); q.set('paleta', ajustes.paleta);
+  const url = location.origin + location.pathname + '?' + q.toString();
+  navigator.clipboard && navigator.clipboard.writeText(url);
+  document.getElementById('b-url').textContent = 'Copiada';
+});
+window.addEventListener('keydown', e => { if (e.key === 'p' || e.key === 'P') document.getElementById('panel').classList.toggle('visible'); });
+
+// ---------- arranque ----------
+aplicarFondo();
+window.addEventListener('resize', redimensionar);
+redimensionar();
+// ganchos para pruebas
+window.__pintura = { manchas, ajustes, get nSprites() { return nSprites; }, asentar, reajustarEscala,
+  limpiar() { manchas.length = 0; vistos.clear(); },
+  fijarEscala(sr) { srBase = srAct = sr; },
+  crear(cat, x, y, tf, ang) { const m = crearMancha({ id: 9000 + manchas.length, respuesta_id: 9000 + manchas.length, categoria: cat, intensidad: 0.5 }, false);
+    Object.assign(m, { x, y, tf, angulo: ang || 0, velAng: 0, dh: 0, ds: 0, dl: 0, opac: 1 }); return m; } };
+cargar(false).then(() => requestAnimationFrame(cuadro));
+setInterval(() => cargar(true), Math.max(2, num('sondeo', 20)) * 1000);
+</script>
+</body>
+</html>
