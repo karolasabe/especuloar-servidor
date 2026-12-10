@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Espéculo(ar) - relatos</title>
+<style>
+  @font-face { font-family: 'Roboto'; src: url('Roboto-Light.woff2') format('woff2'); font-weight: 300; font-display: swap; }
+  @font-face { font-family: 'Roboto'; src: url('Roboto-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+  :root { --papel: #faf9f6; --tinta: #151515; --gris: #8b8880; --linea: #dedad2; --alerta: #a3242b; --margen: 40px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--papel); color: var(--tinta); font: 400 12px/1.5 'Roboto', system-ui, sans-serif; }
+  a { color: inherit; text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:hover { text-decoration: underline; text-underline-offset: 3px; }
+  button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px dotted var(--tinta); outline-offset: 3px; }
+  button:disabled { color: var(--gris); cursor: default; text-decoration: none; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; padding: 30px var(--margen) 20px; }
+  header nav { display: flex; gap: 18px; }
+  .gris { color: var(--gris); }
+  .alerta { color: var(--alerta); }
+  #entrada { padding: 0 var(--margen); }
+  #entrada input { font: inherit; border: 0; border-bottom: 1px solid var(--tinta); background: none; width: 260px; padding: 4px 0; margin-right: 14px; }
+  #panel { display: none; padding: 0 var(--margen) 110px; }
+  .controles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 40px; padding: 18px 0 26px; border-top: 1px solid var(--linea); border-bottom: 1px solid var(--linea); }
+  .control .titulo { color: var(--gris); margin-bottom: 4px; }
+  .control .valor { font-size: 15px; font-weight: 300; margin-bottom: 6px; }
+  .control p { margin: 6px 0 0; color: var(--gris); max-width: 360px; }
+  .control .opciones { display: flex; gap: 14px; flex-wrap: wrap; }
+  .control .opciones button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+  .vistas { display: flex; gap: 22px; flex-wrap: wrap; align-items: baseline; padding: 22px 0 10px; }
+  .vistas button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+  .vistas input { font: inherit; border: 0; border-bottom: 1px solid var(--linea); background: none; width: 200px; padding: 2px 0; margin-left: auto; }
+  .relato { display: grid; grid-template-columns: 26px 130px minmax(0, 1fr) 170px; gap: 18px; padding: 16px 0; border-top: 1px solid var(--linea); align-items: start; }
+  .relato input[type=checkbox] { margin: 2px 0 0; accent-color: var(--tinta); width: 14px; height: 14px; }
+  .relato .meta div { margin-bottom: 2px; }
+  .relato .estado.retenido { color: var(--alerta); }
+  .relato .texto { font-weight: 300; font-size: 13px; line-height: 1.6; white-space: pre-wrap; color: #1d1d1d; overflow-wrap: anywhere; }
+  .relato .texto .rotulo { color: var(--gris); font-weight: 400; font-size: 12px; display: block; margin: 10px 0 2px; }
+  .relato .motivo { color: var(--alerta); margin-bottom: 6px; }
+  .relato .cats { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; color: var(--gris); }
+  .relato .cats i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  .relato .acciones { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .relato.oculto .texto, .relato.oculto .cats { opacity: .45; }
+  #barra { position: fixed; left: 0; right: 0; bottom: 0; display: none; gap: 22px; flex-wrap: wrap; align-items: baseline; padding: 14px var(--margen); background: var(--tinta); color: var(--papel); }
+  #barra.activa { display: flex; }
+  #barra .gris { color: #b9b5ac; }
+  #mensaje { position: fixed; bottom: 60px; left: var(--margen); color: var(--gris); background: var(--papel); padding: 2px 6px; }
+  @media (max-width: 800px) { :root { --margen: 16px; } .relato { grid-template-columns: 22px minmax(0, 1fr); } .relato .meta, .relato .acciones { grid-column: 2; } .relato .acciones { flex-direction: row; flex-wrap: wrap; gap: 14px; } }
+</style>
+</head>
+<body>
+<header>
+  <div>ESPÉCULO(AR) <span class="gris">relatos</span></div>
+  <nav><a href="moderacion.html">(imágenes)</a><button id="salir" type="button" hidden>(salir)</button></nav>
+</header>
+
+<form id="entrada">
+  <label class="gris" for="token">ADMIN_TOKEN</label><br>
+  <input id="token" type="password" autocomplete="current-password" required>
+  <button type="submit">(entrar)</button>
+  <p class="gris" id="error-entrada"></p>
+</form>
+
+<main id="panel">
+  <section class="controles">
+    <div class="control">
+      <div class="titulo">Entrada de relatos nuevos</div>
+      <div class="valor" id="v-modo">&nbsp;</div>
+      <div class="opciones" id="modos">
+        <button type="button" data-modo="filtro">(filtro automático)</button>
+        <button type="button" data-modo="previa">(aprobación previa)</button>
+        <button type="button" data-modo="libre">(libre)</button>
+      </div>
+      <p id="p-modo"></p>
+    </div>
+    <div class="control">
+      <div class="titulo">En la nebulosa</div>
+      <div class="valor" id="v-conteo">&nbsp;</div>
+      <p id="v-detalle"></p>
+      <p>Un relato oculto o retenido sale de la nebulosa, de la galería y del monitor. Sigue guardado y se puede volver a mostrar. En la proyección el cambio se ve al presionar el botón de recarga.</p>
+    </div>
+    <div class="control">
+      <div class="titulo">Traducciones</div>
+      <div class="valor" id="v-trad">&nbsp;</div>
+      <button id="b-preparar" type="button">(traducir los relatos visibles)</button>
+      <p>Deja guardadas las versiones en español, inglés y alemán de cada relato visible, para que se abran sin espera. Los relatos en inglés o alemán se clasifican además sobre su traducción al español. Cada traducción es una llamada al modelo; las ya guardadas no se repiten.</p>
+    </div>
+  </section>
+
+  <nav class="vistas" aria-label="Filtrar relatos">
+    <button type="button" data-vista="retenido">(por revisar)</button>
+    <button type="button" data-vista="visible">(visibles)</button>
+    <button type="button" data-vista="oculto">(ocultos)</button>
+    <button type="button" data-vista="todos">(todos)</button>
+    <input id="buscar" type="search" placeholder="buscar en los relatos" aria-label="Buscar en los relatos">
+  </nav>
+  <p class="gris" id="ayuda-vista"></p>
+  <div id="lista"></div>
+</main>
+
+<div id="barra">
+  <span id="n-marcados"></span>
+  <button type="button" id="b-solo">(dejar visibles solo estos)</button>
+  <button type="button" id="b-mostrar">(mostrar estos)</button>
+  <button type="button" id="b-ocultar">(ocultar estos)</button>
+  <button type="button" id="b-desmarcar" class="gris">(desmarcar)</button>
+</div>
+<div id="mensaje" role="status"></div>
+
+<script>
+// Panel de relatos. Usa el mismo token que el panel de imágenes: se guarda
+// solo en esta pestaña (sessionStorage) y se borra al cerrarla o con (salir).
+const API_BASE = new URLSearchParams(location.search).get('api') || 'https://especuloar-servidor.onrender.com';
+let token = '';
+try { token = sessionStorage.getItem('especuloar_admin') || ''; } catch (e) {}
+let vista = 'retenido';
+let datos = { relatos: [], conteo: {}, modo: 'filtro', preparacion: {} };
+const marcados = new Set();
+const $ = id => document.getElementById(id);
+function avisar(texto) { $('mensaje').textContent = texto; clearTimeout(avisar.t); avisar.t = setTimeout(() => { $('mensaje').textContent = ''; }, 5000); }
+
+async function pedir(ruta, metodo, cuerpo) {
+  const cab = { Authorization: 'Bearer ' + token };
+  if (cuerpo) cab['Content-Type'] = 'application/json';
+  const res = await fetch(API_BASE + ruta, { method: metodo || 'GET', headers: cab, cache: 'no-store', body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+  if (res.status === 401) { salir('El token no coincide con el ADMIN_TOKEN de Render.'); throw new Error('401'); }
+  return res;
+}
+function salir(motivo) {
+  token = '';
+  try { sessionStorage.removeItem('especuloar_admin'); } catch (e) {}
+  $('panel').style.display = 'none'; $('salir').hidden = true; $('entrada').style.display = 'block'; $('barra').classList.remove('activa');
+  $('error-entrada').textContent = motivo || '';
+}
+function entrar() { $('entrada').style.display = 'none'; $('panel').style.display = 'block'; $('salir').hidden = false; $('error-entrada').textContent = ''; }
+
+$('entrada').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  token = $('token').value.trim();
+  $('token').value = '';
+  try {
+    const res = await pedir('/relatos');
+    if (res.status === 404) { $('error-entrada').textContent = 'El servidor publicado todavía no tiene el panel de relatos. Falta subir el servidor.py nuevo.'; return; }
+    if (!res.ok) throw new Error(res.status);
+    datos = await res.json();
+  } catch (err) { if (token) $('error-entrada').textContent = 'No se pudo conectar con el servidor.'; return; }
+  try { sessionStorage.setItem('especuloar_admin', token); } catch (e) {}
+  entrar(); elegirVistaInicial(); pintar();
+});
+$('salir').addEventListener('click', () => salir());
+
+const MODOS = {
+  filtro: ['Filtro automático', 'Cada relato nuevo pasa por una revisión automática. Los que traen correos, enlaces, teléfonos, cuentas, publicidad, nombres de personas o de instituciones quedan en (por revisar) y no se muestran hasta que los apruebes. El resto entra solo, unos segundos después de enviarse.'],
+  previa: ['Aprobación previa', 'Ningún relato nuevo se muestra hasta que lo apruebes aquí.'],
+  libre: ['Libre', 'Todos los relatos entran al llegar, sin revisión. Se pueden ocultar después.']
+};
+const ESTADOS = { visible: 'visible', oculto: 'oculto', retenido: 'por revisar', procesando: 'en revisión' };
+const IDIOMAS = { es: 'español', en: 'inglés', de: 'alemán' };
+const AYUDA = {
+  retenido: 'Relatos nuevos que la revisión retuvo. No se muestran hasta aprobarlos.',
+  visible: 'Relatos que hoy forman la nebulosa.',
+  oculto: 'Relatos guardados que no se muestran.',
+  todos: 'Para elegir los relatos de partida: marca los que quieres y usa (dejar visibles solo estos).'
+};
+
+function elegirVistaInicial() { vista = (datos.conteo.retenido || 0) > 0 ? 'retenido' : 'visible'; }
+
+async function actualizar(silencio) {
+  if (!token) return;
+  try {
+    const res = await pedir('/relatos');
+    if (!res.ok) throw new Error(res.status);
+    datos = await res.json();
+    pintar();
+  } catch (e) { if (!silencio) avisar('No se pudo leer el servidor.'); }
+}
+
+function filasVista() {
+  const q = $('buscar').value.trim().toLowerCase();
+  return datos.relatos.filter(r => {
+    if (vista === 'retenido' ? !(r.estado === 'retenido' || r.estado === 'procesando') : (vista !== 'todos' && r.estado !== vista)) return false;
+    if (!q) return true;
+    return (r.relato || '').toLowerCase().includes(q) || (r.traduccion_es || '').toLowerCase().includes(q) || String(r.id) === q;
+  });
+}
+
+function el(etiqueta, clase, texto) { const n = document.createElement(etiqueta); if (clase) n.className = clase; if (texto != null) n.textContent = texto; return n; }
+function boton(texto, accion) { const b = el('button', null, texto); b.type = 'button'; b.addEventListener('click', accion); return b; }
+
+function pintar() {
+  const c = datos.conteo || {};
+  const [nombre, explicacion] = MODOS[datos.modo] || MODOS.filtro;
+  $('v-modo').textContent = nombre;
+  $('p-modo').textContent = explicacion + (datos.modo === 'filtro' && !datos.revision_automatica ? ' Falta ANTHROPIC_API_KEY en el servidor: hoy solo actúan las reglas de correos, enlaces, teléfonos y cuentas.' : '');
+  document.querySelectorAll('#modos button').forEach(b => b.setAttribute('aria-pressed', b.dataset.modo === datos.modo));
+  $('v-conteo').textContent = (c.visible || 0) + ' visibles';
+  $('v-detalle').textContent = (c.retenido || 0) + ' por revisar - ' + (c.oculto || 0) + ' ocultos' + (c.procesando ? ' - ' + c.procesando + ' en revisión' : '');
+  $('v-detalle').className = (c.retenido || 0) > 0 ? 'alerta' : '';
+  const visibles = datos.relatos.filter(r => r.estado === 'visible');
+  const completos = visibles.filter(r => (r.traducciones || []).length >= 2).length;
+  const p = datos.preparacion || {};
+  $('v-trad').textContent = p.activa ? 'traduciendo ' + p.hechos + ' de ' + p.total : completos + ' de ' + visibles.length + ' completas';
+  $('b-preparar').disabled = !!p.activa || !datos.revision_automatica;
+  document.querySelectorAll('.vistas button').forEach(b => b.setAttribute('aria-pressed', b.dataset.vista === vista));
+  $('ayuda-vista').textContent = AYUDA[vista];
+
+  const lista = $('lista'); lista.textContent = '';
+  const filas = filasVista();
+  if (!filas.length) lista.appendChild(el('p', 'gris', vista === 'retenido' ? 'No hay relatos por revisar.' : 'No hay relatos en esta vista.'));
+  for (const r of filas) {
+    const fila = el('article', 'relato ' + r.estado);
+    const caja = document.createElement('input'); caja.type = 'checkbox'; caja.checked = marcados.has(r.id);
+    caja.setAttribute('aria-label', 'Marcar relato ' + r.id);
+    caja.disabled = r.estado === 'procesando';
+    caja.addEventListener('change', () => { caja.checked ? marcados.add(r.id) : marcados.delete(r.id); pintarBarra(); });
+    fila.appendChild(caja);
+    const meta = el('div', 'meta');
+    meta.appendChild(el('div', null, 'relato ' + r.id));
+    meta.appendChild(el('div', 'estado ' + r.estado, ESTADOS[r.estado] || r.estado));
+    meta.appendChild(el('div', 'gris', (r.fecha || '').slice(0, 16).replace('T', ' ')));
+    meta.appendChild(el('div', 'gris', IDIOMAS[r.idioma] || r.idioma || ''));
+    fila.appendChild(meta);
+    const cuerpo = el('div');
+    if (r.motivo && r.estado !== 'visible') cuerpo.appendChild(el('div', 'motivo', 'Retenido: ' + r.motivo));
+    const texto = el('div', 'texto', r.relato || '');
+    if (r.traduccion_es) { texto.appendChild(el('span', 'rotulo', 'traducción automática al español')); texto.appendChild(document.createTextNode(r.traduccion_es)); }
+    cuerpo.appendChild(texto);
+    const cats = el('div', 'cats');
+    (r.categorias || []).forEach((k, i) => { const s = el('span'); const punto = el('i'); punto.style.background = (r.colores || [])[i] || '#888'; s.appendChild(punto); s.appendChild(document.createTextNode((r.nombres || [])[i] || k)); cats.appendChild(s); });
+    if (!(r.categorias || []).length) cats.appendChild(el('span', null, 'sin categorías'));
+    cuerpo.appendChild(cats);
+    fila.appendChild(cuerpo);
+    const acc = el('div', 'acciones');
+    if (r.estado === 'retenido') { acc.appendChild(boton('(aprobar y mostrar)', () => cambiar(r.id, 'visible'))); acc.appendChild(boton('(dejar oculto)', () => cambiar(r.id, 'oculto'))); }
+    else if (r.estado === 'visible') acc.appendChild(boton('(ocultar)', () => cambiar(r.id, 'oculto')));
+    else if (r.estado === 'oculto') acc.appendChild(boton('(mostrar)', () => cambiar(r.id, 'visible')));
+    else acc.appendChild(el('span', 'gris', 'la revisión está en curso'));
+    fila.appendChild(acc);
+    lista.appendChild(fila);
+  }
+  pintarBarra();
+}
+
+function pintarBarra() {
+  const n = marcados.size;
+  $('barra').classList.toggle('activa', n > 0 && !!token);
+  $('n-marcados').textContent = n + (n === 1 ? ' relato marcado' : ' relatos marcados');
+}
+
+async function cambiar(id, estado) {
+  try {
+    const res = await pedir('/relatos/' + id + '/estado?a=' + estado, 'POST');
+    if (!res.ok) throw new Error(res.status);
+    avisar('Relato ' + id + ': ' + ESTADOS[estado] + '.');
+  } catch (e) { avisar('No se pudo cambiar el relato ' + id + '.'); }
+  actualizar(true);
+}
+
+async function seleccion(estado, resto) {
+  const ids = [...marcados];
+  if (!ids.length) return;
+  if (resto) {
+    const otros = datos.relatos.filter(r => r.estado === 'visible' && !marcados.has(r.id)).length;
+    if (!window.confirm('Quedarán visibles ' + ids.length + ' relatos. Los otros ' + otros + ' que hoy se muestran pasan a ocultos (siguen guardados). Los relatos por revisar no cambian.')) return;
+  }
+  try {
+    const cuerpo = { ids, estado }; if (resto) cuerpo.resto = resto;
+    const res = await pedir('/relatos/seleccion', 'POST', cuerpo);
+    if (!res.ok) throw new Error(res.status);
+    const d = await res.json();
+    avisar('Listo: ' + d.visibles + ' relatos visibles.');
+    marcados.clear();
+  } catch (e) { avisar('No se pudo aplicar la selección.'); }
+  actualizar(true);
+}
+$('b-solo').addEventListener('click', () => seleccion('visible', 'oculto'));
+$('b-mostrar').addEventListener('click', () => seleccion('visible'));
+$('b-ocultar').addEventListener('click', () => seleccion('oculto'));
+$('b-desmarcar').addEventListener('click', () => { marcados.clear(); pintar(); });
+
+document.querySelectorAll('#modos button').forEach(b => b.addEventListener('click', async () => {
+  try {
+    const res = await pedir('/relatos/moderacion?modo=' + b.dataset.modo, 'POST');
+    if (!res.ok) throw new Error(res.status);
+    avisar('Entrada de relatos: ' + MODOS[b.dataset.modo][0].toLowerCase() + '.');
+  } catch (e) { avisar('No se pudo cambiar el modo.'); }
+  actualizar(true);
+}));
+$('b-preparar').addEventListener('click', async () => {
+  try {
+    const res = await pedir('/relatos/preparar', 'POST');
+    if (!res.ok) throw new Error(res.status);
+    avisar('Traducción en curso. Puede tardar unos minutos.');
+  } catch (e) { avisar('No se pudo iniciar la traducción.'); }
+  actualizar(true);
+});
+document.querySelectorAll('.vistas button').forEach(b => b.addEventListener('click', () => { vista = b.dataset.vista; pintar(); }));
+$('buscar').addEventListener('input', pintar);
+
+// Relatos nuevos y avance de las traducciones: se vuelve a leer cada 20 s
+// (cada 3 s mientras se traduce), sin perder lo marcado.
+setInterval(() => { if (token && !document.hidden) actualizar(true); }, 20000);
+setInterval(() => { if (token && (datos.preparacion || {}).activa) actualizar(true); }, 3000);
+
+if (token) { entrar(); actualizar().then(() => { elegirVistaInicial(); pintar(); }); }
+</script>
+</body>
+</html>
