@@ -146,7 +146,7 @@
 // Versión definitiva: los ajustes de la pintura, del movimiento, del armado y del sonido quedan fijos
 // en el código (los valores elegidos durante las pruebas). La dirección pública solo lee:
 //   idioma=es|en|de (idioma de la interfaz y de la traducción de los relatos; sin él, el del navegador)
-//   audio=on (el sonido se activa con el primer toque, para la sala)
+//   audio=off (abre con el sonido apagado; por defecto está encendido y suena desde el primer toque)
 // y, para pruebas sin servidor: demo=1 (datos simulados) n=330 semilla=3 armado=0 (todo de una vez).
 // En localhost se leen además los parámetros de ajuste que usan las pruebas automáticas.
 // ============================================================
@@ -1798,22 +1798,27 @@ function pulsoGrave() {
   oscs[0][0].onended = () => { for (const [o, ga] of oscs) try { o.disconnect(); ga.disconnect(); } catch (e) {} try { g.disconnect(); } catch (e) {} };
 }
 
-// Modo instalación: ?audio=on activa el audio con el primer
-// toque/click en cualquier parte (un solo gesto al montar)
-if (params.get('audio') === 'on') {
-  const activarUnaVez = () => {
-    if (!audioSistema.activo) alternarAudio();
-    window.removeEventListener('pointerdown', activarUnaVez, true);
-    window.removeEventListener('touchstart', activarUnaVez, true);
-    window.removeEventListener('keydown', activarUnaVez, true);
-  };
-  window.addEventListener('pointerdown', activarUnaVez, true);
-  window.addEventListener('touchstart', activarUnaVez, true);
-  window.addEventListener('keydown', activarUnaVez, true);
+// Sonido encendido por defecto (?audio=off abre con el sonido apagado). Los navegadores no dejan sonar
+// una página antes del primer gesto de quien la mira: el botón aparece encendido y el sonido arranca con
+// el primer toque, clic o tecla en cualquier parte. Si ese primer toque es sobre el botón de sonido, lo
+// deja sonando (quien lo toca lo ve encendido y no oye nada: quiere escucharlo, no apagarlo).
+const AUDIO_POR_DEFECTO = params.get('audio') !== 'off';
+let ignorarClicAudio = false;
+function audioBloqueado() { return !!(audioSistema.ctx && audioSistema.ctx.state !== 'running'); }
+function desbloquearAudio(e) {
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) window.removeEventListener(ev, desbloquearAudio, true);
+  if (!audioSistema.activo || !audioSistema.ctx) return;
+  if (audioBloqueado() && e && e.target && e.target.closest && e.target.closest('#audio-toggle')) ignorarClicAudio = true;
+  try { audioSistema.ctx.resume(); } catch (err) {}
+  if (MUSICA_COMO_ARCHIVO && musica.elemento && musica.elemento.paused) {
+    const a = musica.elemento; a.muted = false;
+    const pr = a.play(); if (pr && pr.catch) pr.catch(err => console.warn('la música no pudo empezar', err));
+  }
 }
+if (AUDIO_POR_DEFECTO) for (const ev of ['pointerdown', 'touchstart', 'keydown']) window.addEventListener(ev, desbloquearAudio, true);
 
 const audioToggle = document.getElementById('audio-toggle');
-audioToggle.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); alternarAudio(); });
+audioToggle.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (ignorarClicAudio) { ignorarClicAudio = false; return; } alternarAudio(); });
 function sonarPinta() { try { cuencoIngreso(); } catch (e) {} }
 function sonarRelato() { try { pulsoGrave(); } catch (e) {} }
 
@@ -2100,9 +2105,11 @@ async function armar(obtenerDatos, conFundido) {
     escalaFija = true; actualizarContador();
     cam.k = 0.12; cam.x = cam.tx = W / 2; cam.y = cam.ty = H / 2; cam.scale = cam.tscale = ALEJAR > 0 ? clamp(ALEJAR, cam.MIN, 1) : 1;
     // con sonido, la música vuelve a empezar y las tandas siguen sus crestas
+    // (antes del primer gesto el sonido está encendido pero el navegador lo retiene: las tandas van con su intervalo)
     let conMusica = false;
-    if (audioSistema.activo && MUSICA_COMO_ARCHIVO) conMusica = tocarMusica();
-    else if (audioSistema.activo && musica.decodificando) {
+    const sonando = audioSistema.activo && !audioBloqueado();
+    if (sonando && MUSICA_COMO_ARCHIVO) conMusica = tocarMusica();
+    else if (sonando && musica.decodificando) {
       const buf = await Promise.race([musica.decodificando, esperar(2500)]);
       conMusica = !!buf && audioSistema.activo && tocarMusica();
     }
@@ -2174,6 +2181,7 @@ window.__pintura = { abrirRelato, elegirIdioma, palabrasDe, palabrasAmbiente, ge
   sonarPinta, sonarRelato, pasoGalaxia, radioMundo, musica, audioSistema, alternarAudio, abrirEspectro, clickCategoria, filtros, get variante() { return variante; }, usarVariante, get escMundo() { return escMundo; }, get tiempoGal() { return tiempoGal; }, get totalRelatos() { return totalRelatos; } };
 // Al cargar, la nebulosa se arma despacio, por tandas (ver ARMADO). Con armado=0 aparece entera de una vez.
 const ARMADO = num('armado', 1) > 0;
+if (AUDIO_POR_DEFECTO) alternarAudio();
 (ARMADO ? Promise.resolve() : cargar(false)).then(() => {
   aplicarIdioma(); programarVista(ESPERA); if (params.get('muestra')) muestraObjetos(parseInt(params.get('muestra'), 10)); requestAnimationFrame(cuadro);
   if (ARMADO) armar(datosIniciales, false);
