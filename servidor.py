@@ -2884,6 +2884,7 @@ def reclamar_imagen():
                     SELECT id FROM imagenes
                     WHERE estado = 'lista' AND rehacer
                       AND (proximo_intento IS NULL OR proximo_intento <= %s)
+                      AND respuesta_id IN (SELECT id FROM respuestas WHERE estado = 'visible')
                     ORDER BY respuesta_id DESC
                     LIMIT 1 FOR UPDATE SKIP LOCKED)
                 RETURNING id, respuesta_id, conceptos, prompt, intentos''', (ahora, ahora))
@@ -3266,6 +3267,15 @@ def palabras_del_relato(respuesta_id, texto, maximo=8):
     return resultado
 
 
+def _conteo_imagenes_visibles(c):
+    """Imágenes por estado, solo de relatos visibles. Las de relatos ocultos,
+    retenidos o en revisión no se generan hasta que el relato se publique, así
+    que no cuentan como "en creación"."""
+    c.execute('''SELECT i.estado, COUNT(*) FROM imagenes i JOIN respuestas r ON r.id = i.respuesta_id
+        WHERE r.estado = 'visible' GROUP BY i.estado''')
+    return dict(c.fetchall())
+
+
 @app.route('/imagenes', methods=['GET'])
 def listar_imagenes():
     """Imágenes listas para el monitor y la galería, sin ocultas.
@@ -3280,8 +3290,7 @@ def listar_imagenes():
         LEFT JOIN frases f ON f.respuesta_id = i.respuesta_id AND f.estado = 'lista'
         WHERE i.estado = 'lista' AND r.estado = 'visible' ORDER BY i.respuesta_id''', (con_palabras, con_palabras))
     filas = c.fetchall()
-    c.execute("SELECT estado, COUNT(*) FROM imagenes GROUP BY estado")
-    conteo = dict(c.fetchall())
+    conteo = _conteo_imagenes_visibles(c)
     conn.close()
     imagenes = []
     for imagen_id, rid, generada, ts_relato, cats, relato, frases_json, bloqueos in filas:
@@ -3385,8 +3394,10 @@ def obtener_imagen(imagen_id):
 def estado_imagenes():
     conn = get_conn()
     c = conn.cursor()
-    c.execute("SELECT estado, COUNT(*) FROM imagenes GROUP BY estado")
-    conteo = dict(c.fetchall())
+    conteo = _conteo_imagenes_visibles(c)
+    c.execute('''SELECT COUNT(*) FROM imagenes i JOIN respuestas r ON r.id = i.respuesta_id
+        WHERE i.estado IN ('pendiente', 'generando') AND r.estado <> 'visible' ''')
+    en_espera_ocultos = c.fetchone()[0]
     pausa = _imagenes_en_pausa(c)
     bloqueo = _bloqueo_vigente(c)
     replicate_hoy = _consumo_hoy(c, SERVICIO_REPLICATE)
@@ -3427,6 +3438,7 @@ def estado_imagenes():
         'detenido_por': bloqueo,
         'token_replicate': formato_token_replicate(),
         'por_estado': conteo,
+        'pendientes_de_relatos_no_visibles': en_espera_ocultos,
         'imagenes_hoy': replicate_hoy,
         'tope_diario': IMAGEN_MAX_DIA,
         'llamadas_claude_hoy': anthropic_hoy,
