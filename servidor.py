@@ -2764,10 +2764,18 @@ def generar_en_replicate(prompt, semilla):
             del entrada[quitar]
             continue
         break
-    if estado in (401, 403):
-        raise ErrorCuenta(f'replicate {estado}: el token no es válido; revisar REPLICATE_API_TOKEN en Render')
+    # el motivo que da Replicate (sin datos de la cuenta) queda en el mensaje, para el panel
+    motivo = ''
+    if isinstance(pred, dict):
+        motivo = ' '.join(str(pred.get(k) or '') for k in ('title', 'detail')).strip()[:240]
+    sufijo = f' (Replicate: {motivo})' if motivo else ''
+    if estado == 401:
+        raise ErrorCuenta('replicate 401: el token no es válido; revisar REPLICATE_API_TOKEN en Render' + sufijo)
+    if estado == 403:
+        raise ErrorCuenta('replicate 403: Replicate rechaza la solicitud (permiso, cuenta, '
+                          'facturación o acceso al modelo)' + sufijo)
     if estado == 402:
-        raise ErrorCuenta('replicate 402: falta crédito o medio de pago en la cuenta')
+        raise ErrorCuenta('replicate 402: falta crédito o medio de pago en la cuenta' + sufijo)
     if estado == 429:
         segundos = min(max((pred.get('_esperar') or 60) + 5, 30), 600)
         detalle = str(pred.get('detail') or pred.get('title') or '')[:160]
