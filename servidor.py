@@ -75,6 +75,10 @@ def _limpiar_secreto(valor):
 
 REPLICATE_API_TOKEN = _limpiar_secreto(os.environ.get('REPLICATE_API_TOKEN', ''))
 REPLICATE_API_BASE = os.environ.get('REPLICATE_API_BASE', 'https://api.replicate.com/v1')
+# Identificador propio en las llamadas salientes. Algunos filtros de red (como la verificación de
+# navegador de Cloudflare) rechazan con 403 el identificador por defecto de Python ("Python-urllib/3.x")
+# antes de que el servicio llegue a leer el token.
+AGENTE_HTTP = os.environ.get('AGENTE_HTTP', 'especuloar-servidor/1.0 (+https://karolasabe.github.io/especuloar-servidor/)')
 IMAGENES_ACTIVAS = os.environ.get('IMAGENES_ACTIVAS', '1').lower() not in ('0', 'false', 'no')
 # Stable Diffusion 1.5 (checkpoint runwayml/stable-diffusion-v1-5), versión
 # de Replicate con negative prompt. Formato: dueño/modelo:versión.
@@ -1857,7 +1861,8 @@ def traducir_texto(texto, destino):
         headers={
             'x-api-key': ANTHROPIC_API_KEY,
             'anthropic-version': '2023-06-01',
-            'content-type': 'application/json'
+            'content-type': 'application/json',
+            'User-Agent': AGENTE_HTTP,
         }
     )
     try:
@@ -2331,7 +2336,8 @@ def _claude(sistema, contenido, max_tokens=1024, modelo=None):
         data=json.dumps(cuerpo).encode('utf-8'),
         headers={'x-api-key': ANTHROPIC_API_KEY,
                  'anthropic-version': '2023-06-01',
-                 'content-type': 'application/json'})
+                 'content-type': 'application/json',
+                 'User-Agent': AGENTE_HTTP})
     _sumar_consumo('anthropic')
     try:
         with urllib.request.urlopen(req, timeout=90) as respuesta:
@@ -2563,7 +2569,8 @@ def _replicate(metodo, ruta, cuerpo=None, espera=None, timeout=75):
     _esperar_turno_replicate()
     url = ruta if ruta.startswith('http') else REPLICATE_API_BASE + ruta
     cabeceras = {'Authorization': 'Bearer ' + REPLICATE_API_TOKEN,
-                 'Content-Type': 'application/json'}
+                 'Content-Type': 'application/json',
+                 'User-Agent': AGENTE_HTTP}
     if espera:
         cabeceras['Prefer'] = f'wait={espera}'
     datos = json.dumps(cuerpo).encode('utf-8') if cuerpo is not None else None
@@ -2573,10 +2580,24 @@ def _replicate(metodo, ruta, cuerpo=None, espera=None, timeout=75):
             return respuesta.status, json.loads(respuesta.read() or b'{}')
     except urllib.error.HTTPError as e:
         try:
-            detalle = json.loads(e.read() or b'{}')
+            crudo = e.read() or b''
         except Exception:
+            crudo = b''
+        try:
+            detalle = json.loads(crudo or b'{}')
+        except Exception:
+            # respuesta que no es JSON (por ejemplo, una página de un filtro de red): se guarda un
+            # extracto del texto y el servidor que respondió, para saber quién rechazó
+            texto = re.sub(r'<[^>]+>', ' ', crudo.decode('utf-8', 'replace'))
+            texto = re.sub(r'\s+', ' ', texto).strip()[:160]
+            quien = (e.headers.get('Server') if e.headers else '') or ''
+            detalle = {'title': (f'respuesta de {quien}: ' if quien else '') + (texto or 'sin texto')}
+        if not isinstance(detalle, dict):
             detalle = {}
-        if e.code == 429 and isinstance(detalle, dict):
+        if not (detalle.get('title') or detalle.get('detail')):
+            quien = (e.headers.get('Server') if e.headers else '') or ''
+            detalle['title'] = 'respuesta sin detalle' + (f' de {quien}' if quien else '')
+        if e.code == 429:
             cabecera = e.headers.get('Retry-After') if e.headers else None
             detalle['_esperar'] = _segundos_de_espera(detalle, cabecera)
         return e.code, detalle
@@ -2710,7 +2731,8 @@ def _entrada_para_modelo(prompt, semilla):
 
 
 def _descargar(url):
-    req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + REPLICATE_API_TOKEN})
+    req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + REPLICATE_API_TOKEN,
+                                               'User-Agent': AGENTE_HTTP})
     try:
         with urllib.request.urlopen(req, timeout=60) as respuesta:
             return respuesta.read()
