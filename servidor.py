@@ -1677,7 +1677,9 @@ def palabras_activadas(texto, idioma='es'):
 # BASE DE DATOS
 # ============================================================
 def get_conn():
-    return psycopg2.connect(DATABASE_URL, sslmode=DB_SSLMODE)
+    # connect_timeout: si la base de datos no responde, la solicitud falla en 10 s en vez de dejar
+    # tomado uno de los hilos del servidor (con todos tomados, el servidor deja de responder).
+    return psycopg2.connect(DATABASE_URL, sslmode=DB_SSLMODE, connect_timeout=10)
 
 def init_db():
     conn = get_conn()

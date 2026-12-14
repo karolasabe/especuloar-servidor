@@ -2191,6 +2191,20 @@ window.__pintura = { abrirRelato, elegirIdioma, palabrasDe, palabrasAmbiente, ge
 // ============================================================
 const PRESENTACION = params.get('presentacion') === '1';
 let enEspera = PRESENTACION;
+// Mientras espera, pide los relatos cada 20 s: el servidor no se duerme y, si al momento del doble clic
+// no responde, la nebulosa se arma con la última lista recibida. Sin ninguna lista, lo reintenta con la
+// pantalla en negro antes de armarse.
+let datosPrevios = null;
+async function preCargar() { const d = await datosParaRecarga(); if (d.length) datosPrevios = d; }
+async function datosPresentacion() {
+  for (let i = 0; i < 5; i++) {
+    const d = await datosParaRecarga();
+    if (d.length) return d;
+    if (datosPrevios) return datosPrevios;
+    await esperar(3000);
+  }
+  return [];
+}
 function esperarDobleClic() {
   const velo = document.getElementById('velo');
   document.body.classList.add('en-espera');
@@ -2207,7 +2221,7 @@ function esperarDobleClic() {
     });
     setTimeout(quitarEspera, 20000);   // por si el fundido no avisa al terminar
     if (audioSistema.activo && audioSistema.ctx) { try { await audioSistema.ctx.resume(); } catch (err) {} }
-    armar(datosIniciales, false);
+    armar(params.get('demo') === '1' ? datosIniciales : datosPresentacion, false);
   };
   window.addEventListener('dblclick', activar, true);
 }
@@ -2220,7 +2234,8 @@ if (AUDIO_POR_DEFECTO) alternarAudio();
   if (PRESENTACION) esperarDobleClic();
   else if (ARMADO) armar(datosIniciales, false);
 });
-setInterval(() => { if (!enEspera) cargar(true); }, Math.max(2, num('sondeo', 20)) * 1000);
+if (PRESENTACION && params.get('demo') !== '1') preCargar();
+setInterval(() => { if (!enEspera) cargar(true); else if (PRESENTACION && params.get('demo') !== '1') preCargar(); }, Math.max(2, num('sondeo', 20)) * 1000);
 </script>
 </body>
 </html>
