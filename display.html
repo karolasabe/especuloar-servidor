@@ -92,6 +92,8 @@
 
   /* velo de la recarga: cubre el lienzo, no los controles */
   #velo { position: fixed; inset: 0; z-index: 4; background: var(--fondo, #08080A); opacity: 0; pointer-events: none; transition: opacity 1.6s ease; }
+  body.en-espera, body.en-espera * { cursor: none !important; }
+  body.en-espera #velo { z-index: 20; pointer-events: auto; }
   #aviso { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #ccc; font: 300 16px Roboto, system-ui, sans-serif; text-align: center; padding: 2rem; }
 </style>
 </head>
@@ -147,11 +149,12 @@
 // en el código (los valores elegidos durante las pruebas). La dirección pública solo lee:
 //   idioma=es|en|de (idioma de la interfaz y de la traducción de los relatos; sin él, el del navegador)
 //   audio=off (abre con el sonido apagado; por defecto está encendido y suena desde el primer toque)
+//   presentacion=1 (abre en negro y la nebulosa empieza a armarse con el primer doble clic; ver PRESENTACIÓN)
 // y, para pruebas sin servidor: demo=1 (datos simulados) n=330 semilla=3 armado=0 (todo de una vez).
 // En localhost se leen además los parámetros de ajuste que usan las pruebas automáticas.
 // ============================================================
 const EN_LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-const PERMITIDOS = ['idioma', 'audio', 'demo', 'n', 'semilla', 'armado'];
+const PERMITIDOS = ['idioma', 'audio', 'demo', 'n', 'semilla', 'armado', 'presentacion'];
 const params = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => EN_LOCAL || PERMITIDOS.includes(k)));
 const num = (k, d) => { const v = parseFloat(params.get(k)); return Number.isFinite(v) ? v : d; };
 const API = EN_LOCAL
@@ -2179,14 +2182,45 @@ window.__pintura = { abrirRelato, elegirIdioma, palabrasDe, palabrasAmbiente, ge
     const gx = (x - W / 2) / escMundo, gy = (y - H / 2) / escMundo;
     Object.assign(m, { gx, gy, pgx: gx, pgy: gy, gvx: 0, gvy: 0, x, y, tf, angulo: ang || 0, gVelAng: 0, dh: 0, ds: 0, dl: 0, opac: 1 }); return m; },
   sonarPinta, sonarRelato, pasoGalaxia, radioMundo, musica, audioSistema, alternarAudio, abrirEspectro, clickCategoria, filtros, get variante() { return variante; }, usarVariante, get escMundo() { return escMundo; }, get tiempoGal() { return tiempoGal; }, get totalRelatos() { return totalRelatos; } };
+// ============================================================
+// PRESENTACIÓN (?presentacion=1)
+// La página abre en negro, sin controles ni cursor, y espera. El primer doble clic (en cualquier parte)
+// hace que la nebulosa empiece a armarse, con la música desde su comienzo: la imagen y los controles
+// aparecen juntos al irse el negro. Solo el primer doble clic la pone en marcha; los siguientes no la
+// reinician. Mientras espera no pide relatos nuevos al servidor. Sin el parámetro, se arma sola al cargar.
+// ============================================================
+const PRESENTACION = params.get('presentacion') === '1';
+let enEspera = PRESENTACION;
+function esperarDobleClic() {
+  const velo = document.getElementById('velo');
+  document.body.classList.add('en-espera');
+  velo.style.transition = 'none'; velo.style.opacity = 1;
+  const quitarEspera = () => { if (parseFloat(getComputedStyle(velo).opacity) < 0.02) document.body.classList.remove('en-espera'); };
+  const activar = async e => {
+    window.removeEventListener('dblclick', activar, true);
+    e.preventDefault(); e.stopPropagation();
+    enEspera = false;
+    velo.style.transition = '';
+    velo.addEventListener('transitionend', function fin(ev) {
+      if (ev.propertyName !== 'opacity') return;
+      velo.removeEventListener('transitionend', fin); quitarEspera();
+    });
+    setTimeout(quitarEspera, 20000);   // por si el fundido no avisa al terminar
+    if (audioSistema.activo && audioSistema.ctx) { try { await audioSistema.ctx.resume(); } catch (err) {} }
+    armar(datosIniciales, false);
+  };
+  window.addEventListener('dblclick', activar, true);
+}
 // Al cargar, la nebulosa se arma despacio, por tandas (ver ARMADO). Con armado=0 aparece entera de una vez.
-const ARMADO = num('armado', 1) > 0;
+const ARMADO = num('armado', 1) > 0 || PRESENTACION;
+if (PRESENTACION) esperaMusica = true;   // la música espera al doble clic y empieza con el armado
 if (AUDIO_POR_DEFECTO) alternarAudio();
 (ARMADO ? Promise.resolve() : cargar(false)).then(() => {
   aplicarIdioma(); programarVista(ESPERA); if (params.get('muestra')) muestraObjetos(parseInt(params.get('muestra'), 10)); requestAnimationFrame(cuadro);
-  if (ARMADO) armar(datosIniciales, false);
+  if (PRESENTACION) esperarDobleClic();
+  else if (ARMADO) armar(datosIniciales, false);
 });
-setInterval(() => cargar(true), Math.max(2, num('sondeo', 20)) * 1000);
+setInterval(() => { if (!enEspera) cargar(true); }, Math.max(2, num('sondeo', 20)) * 1000);
 </script>
 </body>
 </html>
