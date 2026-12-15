@@ -2048,7 +2048,7 @@ function simularIngreso() {
 
 // ============================================================
 // ARMADO DE LA NEBULOSA (al cargar la página y con el botón de recarga)
-// La nebulosa se arma despacio: los relatos entran por tandas de LOTE (5), del más antiguo al más
+// La nebulosa se arma despacio: los relatos entran por tandas de LOTE (10), del más antiguo al más
 // nuevo. Con el sonido activo la música vuelve a empezar desde su comienzo y cada tanda llega en una
 // cresta de la música (cada 8 s); sin sonido las tandas van cada INTERVALO segundos (8). En una tanda
 // los relatos llegan uno tras otro, cada ESCALON segundos, cada uno con su cuenco; la tanda trae un
@@ -2058,7 +2058,7 @@ function simularIngreso() {
 // La recarga primero funde la imagen a negro (y apaga la música) en FUNDIDO segundos. Con datos reales
 // vuelve a pedir la lista al servidor, así que recoge lo que haya cambiado.
 // ============================================================
-const LOTE = Math.max(1, Math.round(num('lote', 5))), INTERVALO = Math.max(1, num('intervalo', 8)), NEGRO = Math.max(0, num('negro', 2.5));
+const LOTE = Math.max(1, Math.round(num('lote', 10))), INTERVALO = Math.max(1, num('intervalo', 8)), NEGRO = Math.max(0, num('negro', 2.5));
 const FUNDIDO = Math.max(0.3, num('fundido', 3)), ESCALON = Math.max(0, num('escalon', 0.8));
 const ANTICIPO = 1.2;   // la tanda sale un poco antes de la cresta: su destello y sus cuencos llegan con ella
 let recargando = false;
